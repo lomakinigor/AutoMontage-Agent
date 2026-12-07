@@ -1,8 +1,8 @@
 annotated-doc==0.0.5
 anyio==4.15.1
-certifi==2026.7.22
+certifi==2026.10.18
 click==8.5.0
-filelock==3.32.5
+filelock==4.2.1
 fsspec==2026.7.0
 ftfy==6.3.1
 h11==0.16.0
@@ -20,14 +20,14 @@ networkx==3.6.1
 numpy==2.5.3
 open-clip-torch==3.3.0
 packaging==26.3
-pillow==12.3.0
+pillow==13.0.0
 pygments==2.21.0
 pyyaml==6.0.3
 regex==2026.9.3
 rich==15.0.0
 safetensors==0.8.0
 sentencepiece==0.2.2
-setuptools==84.0.0
+setuptools==84.1.0
 shellingham==1.5.4
 sympy==1.14.0
 timm==1.0.29

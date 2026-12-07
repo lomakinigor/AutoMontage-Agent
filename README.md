@@ -703,6 +703,13 @@ CPU. `AUTOMONTAGE_GPU=off` в окружении команды возвраща
 `npm run doctor` в строке «Рендер слоя». Значение кроме `auto` и `off` – ошибка, `layer render`
 останавливается до очереди.
 
+**3D-сцены в слое.** Компонент слоя может рисовать 3D через `@remotion/three` (`<ThreeCanvas>`,
+`three`, `@react-three/fiber` уже в зависимостях движка). `layer render` сам видит импорт этих
+пакетов в `src/` слоя и включает WebGL: на Apple Silicon `--gl=angle` (повтор при сбое –
+`--gl=swangle`), на других платформах и при `AUTOMONTAGE_GPU=off` – программный `--gl=swangle`.
+Сцена должна двигаться только от `useCurrentFrame()`: часы `useFrame`, `Math.random`, `Date.now`
+в 3D-коде дают предупреждение. Подробно: [`docs/MOTION-KIT.md`](docs/MOTION-KIT.md#3d-сцены-в-слое).
+
 ### Очередь тяжёлых задач
 
 `layer render`, `layer import`, preview, final (lesson и Dynamic), `master` и `roughcut` занимают
@@ -735,6 +742,8 @@ automontage queue   # занято/свободно, число слотов; з
 `AUTOMONTAGE_PLAYWRIGHT_QUEUE_ROOT` устанавливаются движком и тестами; заполнять их не нужно.
 Стандартный `NODE_OPTIONS` сохраняется при добавлении служебного preload; `TEST_WORKER_INDEX`
 принадлежит Playwright, а `OWNED_SENTINEL` нужен только регрессионному тесту.
+`CI` устанавливает сервер проверок: отсутствие FFmpeg, FFprobe или libx264 в тестах master
+считается ошибкой. Локально оставьте эту переменную пустой.
 
 Настройки окружения (см. [`.env.example`](.env.example)):
 
@@ -1105,9 +1114,12 @@ Remotion (анимация плашек кодом), faster-whisper (распо�
 - [docs/TAKES.md](docs/TAKES.md) – монтаж одного ролика из нескольких дублей или разных записей.
 - [docs/MONTAGE-GUIDE.md](docs/MONTAGE-GUIDE.md) – простая инструкция от исходника до final MP4.
 - [docs/SCENE-CATALOG.md](docs/SCENE-CATALOG.md) – семь официальных сцен и их возможности.
-- [docs/MOTION-KIT.md](docs/MOTION-KIT.md) – motion-слой из деталей kit, проверки G1–G12 и G16, морф вставки
+- [docs/MOTION-KIT.md](docs/MOTION-KIT.md) – motion-слой из деталей kit, проверки G1–G12, G16 и G17, морф вставки
   и наезд камеры на элемент, что
   делать, если проверка остановила работу.
+- [docs/CAPCUT-CREATIVE-MOTION.md](docs/CAPCUT-CREATIVE-MOTION.md) – новый управляемый черновик
+  локального CapCut: исходная нарезка, раздельные alpha-слои, 2.5D/3D-глубина и безопасное
+  обновление timeline без изменения случайного старого проекта.
 - [ARCHITECTURE.md](ARCHITECTURE.md) – модули, потоки данных и границы системы.
 - [TESTING.md](TESTING.md) – от быстрых тестов до проверки готового MP4.
 - [DECISIONS.md](DECISIONS.md) – решения, которые не нужно заново переигрывать в каждой сессии.
@@ -1120,7 +1132,7 @@ Remotion (анимация плашек кодом), faster-whisper (распо�
 
 ### Версии и история изменений
 
-Текущая версия исходников: **v1.26.0**. Опубликованные сборки находятся на странице
+Текущая версия исходников: **v1.28.0**. Опубликованные сборки находятся на странице
 [GitHub Releases](https://github.com/mcdenil-skills/AutoMontage-Agent/releases). Источник номера
 в репозитории – `version` в `package.json` и корневая запись в `package-lock.json`; состав
 релиза описан в [CHANGELOG.md](CHANGELOG.md).

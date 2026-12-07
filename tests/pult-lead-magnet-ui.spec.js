@@ -6,6 +6,7 @@ const { test, expect } = require('playwright/test');
 
 const { approveLeadMagnet } = require('../scripts/lead-magnet/approve');
 const { resolveBrand } = require('../scripts/lead-magnet/brand');
+const { addLeadMagnetComment } = require('../scripts/lead-magnet/comments');
 const library = require('../scripts/lead-magnet/library');
 const { addOffer } = require('../scripts/lead-magnet/offers');
 const { readDecisions } = require('../scripts/lead-magnet/requests');
@@ -513,6 +514,141 @@ test('outside review mode a click on the page does not start a comment, links ar
   await expect(page.frameLocator('[data-lm-frame]').locator('h1')).toHaveText('Сайт без кода');
 });
 
+// Регрессии #165: клик по странице в режиме правок не должен пропадать молча.
+const lmSave = (page) => page.locator('.lm-comments button', { hasText: 'Добавить правку' });
+const lmBlock = (page) => page.frameLocator('[data-lm-frame]').locator('[data-lm-block="steps"] h2');
+
+test('review mode survives a saved edit, so the next block click selects a place right away', async ({ page }) => {
+  await startWith(withDraft);
+  await openLeadTab(page);
+  await page.locator('[data-lm-view="phone"]').click();
+  await page.locator('[data-lm-review-mode]').check();
+  await lmBlock(page).click();
+  await page.locator('[data-lm-comment-text]').fill('Первая правка');
+  await lmSave(page).click();
+  await expect(page.locator('[data-lm-comments] .comment')).toHaveCount(1);
+  await expect(page.locator('[data-lm-review-mode]')).toBeChecked();
+  await expect(page.locator('[data-lm-frame]')).toHaveAttribute('data-view', 'phone');
+  await expect(page.locator('[data-lm-comment-text]')).toHaveValue('');
+  await lmBlock(page).click();
+  await expect(page.locator('[data-lm-target]')).toHaveText('К блоку «steps» · телефон');
+  await page.locator('[data-lm-comment-text]').fill('Вторая правка');
+  await lmSave(page).click();
+  await expect(page.locator('[data-lm-comments] .comment')).toHaveCount(2);
+});
+
+test('a background update of the same revision keeps the mode, the place and the unfinished edit', async ({ page }) => {
+  const { id } = await startWith(withDraft);
+  await openLeadTab(page);
+  await page.locator('[data-lm-review-mode]').check();
+  await lmBlock(page).click();
+  await page.locator('[data-lm-comment-text]').fill('Не потерять правку');
+  addLeadMagnetComment(projectsDir, id, { revision: 1, target: { kind: 'text', text: 'dm' }, text: 'Чужая правка', snapshotBytes: null });
+  await page.evaluate(() => refresh({ keepDetail: true }));
+  await expect(page.locator('[data-lm-comments] .comment')).toHaveCount(1);
+  await expect(page.locator('[data-lm-review-mode]')).toBeChecked();
+  await expect(page.locator('[data-lm-target]')).toHaveText('К блоку «steps» · компьютер');
+  await expect(page.locator('[data-lm-comment-text]')).toHaveValue('Не потерять правку');
+  await expect(lmSave(page)).toBeEnabled();
+  // Фокус и каретка вернулись: человек продолжает печатать в том же поле.
+  await expect(page.locator('[data-lm-comment-text]')).toBeFocused();
+  await page.keyboard.type('!');
+  await expect(page.locator('[data-lm-comment-text]')).toHaveValue('Не потерять правку!');
+});
+
+test('a saved edit never stays in the form when another block was picked during the request', async ({ page }) => {
+  await startWith(withDraft);
+  await openLeadTab(page);
+  await page.locator('[data-lm-review-mode]').check();
+  await lmBlock(page).click();
+  await page.locator('[data-lm-comment-text]').fill('Отправленная правка');
+  let release;
+  let requested;
+  const pending = new Promise((resolve) => { requested = resolve; });
+  await page.route('**/api/lead-magnet/comment', async (route) => {
+    requested();
+    await new Promise((resolve) => { release = resolve; });
+    await route.continue();
+  });
+  await lmSave(page).click();
+  await pending;
+  await page.frameLocator('[data-lm-frame]').locator('[data-lm-block="hero"] h1').click();
+  release();
+  await expect(page.locator('[data-lm-comments] .comment')).toHaveCount(1);
+  await expect(page.locator('[data-lm-comment-text]')).toHaveValue('');
+  await expect(page.locator('[data-lm-target]')).toHaveText('К блоку «hero» · компьютер');
+  await expect(lmSave(page)).toBeDisabled();
+});
+
+test('a click that selects nothing is announced even when a place is already chosen', async ({ page }) => {
+  await startWith((dir) => withDraft(dir, { page: goodPage({ extra: '<p data-outside>Вне блоков</p>' }) }));
+  await openLeadTab(page);
+  await page.locator('[data-lm-review-mode]').check();
+  await lmBlock(page).click();
+  await page.frameLocator('[data-lm-frame]').locator('[data-outside]').click();
+  await expect(page.locator('[data-lm-target]')).toContainText('К блоку «steps» · компьютер. Здесь нет блока');
+  await lmBlock(page).click();
+  await expect(page.locator('[data-lm-target]')).toHaveText('К блоку «steps» · компьютер');
+});
+
+test('a new revision keeps the text but asks to pick the block again', async ({ page }) => {
+  const { id } = await startWith(withDraft);
+  await openLeadTab(page);
+  await page.locator('[data-lm-review-mode]').check();
+  await lmBlock(page).click();
+  await page.locator('[data-lm-comment-text]').fill('Не потерять правку');
+  publishCheckedRevision(projectsDir, id, { page: goodPage({ title: 'Новая версия' }) });
+  await page.evaluate(() => refresh({ keepDetail: true }));
+  await expect(page.locator('.lm-viewer')).toContainText('Версия v02');
+  await expect(page.locator('[data-lm-comment-text]')).toHaveValue('Не потерять правку');
+  await expect(page.locator('[data-lm-target]')).toContainText('Страница обновилась');
+  await expect(lmSave(page)).toBeDisabled();
+  await lmBlock(page).click();
+  await expect(lmSave(page)).toBeEnabled();
+});
+
+test('a link inside a block is a place for an edit in review mode', async ({ page }) => {
+  const link = '<section data-lm-block="offer"><a data-lm-link href="https://example.com/practicum">Практикум</a></section>';
+  await startWith((dir) => withDraft(dir, { page: goodPage({ extra: link }) }));
+  await openLeadTab(page);
+  await page.locator('[data-lm-review-mode]').check();
+  await page.frameLocator('[data-lm-frame]').locator('[data-lm-link]').click();
+  await expect(page.locator('[data-lm-target]')).toHaveText('К блоку «offer» · компьютер');
+  await expect(page.frameLocator('[data-lm-frame]').locator('h1')).toHaveText('Сайт без кода');
+});
+
+test('the pult says what to do: mode off, mode on, a click outside blocks, text without a place', async ({ page }) => {
+  const outside = '<p data-outside>Текст вне блоков</p>';
+  await startWith((dir) => withDraft(dir, { page: goodPage({ extra: outside }) }));
+  await openLeadTab(page);
+  const target = page.locator('[data-lm-target]');
+  await expect(target).toContainText('Включите «Режим правок»');
+  await expect(target).not.toHaveAttribute('data-attention', '');
+  await lmBlock(page).click();
+  await expect(target).toContainText('сейчас клик по блоку ничего не выбирает');
+  await expect(target).toHaveAttribute('data-attention', '');
+  await page.locator('[data-lm-review-mode]').check();
+  await expect(target).toContainText('Кликните по блоку страницы');
+  await page.frameLocator('[data-lm-frame]').locator('[data-outside]').click();
+  await expect(target).toContainText('Здесь нет блока');
+  await expect(target).toHaveAttribute('data-attention', '');
+  await page.locator('[data-lm-comment-text]').fill('Что-то поправить');
+  await expect(target).toContainText('Место правки не выбрано');
+  await expect(lmSave(page)).toBeDisabled();
+  await lmBlock(page).click();
+  await expect(target).toHaveText('К блоку «steps» · компьютер');
+  await expect(target).not.toHaveAttribute('data-attention', '');
+  await expect(lmSave(page)).toBeEnabled();
+});
+
+test('a page that never answers review mode is reported instead of silence', async ({ page }) => {
+  await startWith(withDraft);
+  await page.route('**/lm/page?**', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><h1>Пусто</h1>' }));
+  await openLeadTab(page);
+  await page.locator('[data-lm-review-mode]').check();
+  await expect(page.locator('[data-lm-target]')).toContainText('Страница не ответила', { timeout: 8000 });
+});
+
 test('approval needs the checkbox and then shows the files', async ({ page }) => {
   await startWith(withDraft);
   await openLeadTab(page);
@@ -700,7 +836,7 @@ test('the sandboxed page reaches neither the pult, nor its parent, nor storage',
 
 test('the promise quote in the wizard can seek the current video', async ({ page }) => {
   await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
-  await startWith();
+  await startWith((dir) => materializeClipVideo(dir));
   const offersFile = path.join(projectsDir, 'clip', 'lead-magnet', 'offers.json');
   const offers = JSON.parse(fs.readFileSync(offersFile, 'utf8'));
   offers.offers[0].startSec = 60;
@@ -718,7 +854,7 @@ test('wizard playback failure is explained inside the dialog', async ({ page }) 
   await page.addInitScript(() => {
     HTMLMediaElement.prototype.play = () => Promise.reject(new Error('NotAllowedError: browser internals'));
   });
-  await startWith();
+  await startWith((dir) => materializeClipVideo(dir));
   const offersFile = path.join(projectsDir, 'clip', 'lead-magnet', 'offers.json');
   const offers = JSON.parse(fs.readFileSync(offersFile, 'utf8'));
   offers.offers[0].startSec = 60;
@@ -771,3 +907,129 @@ for (const mode of ['brand', 'none']) {
     expect(create.params.cta).toEqual({ mode, title: '', label: '', url: '' });
   });
 }
+
+function roughPromiseFixture(dir, { keep = [{ start: 0, end: 2 }, { start: 5, end: 12 }], history = false } = {}) {
+  const videoPath = path.join(path.dirname(dir), 'promise-fixture.mp4');
+  require('./helpers/media-fixtures').runTool('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i',
+    'color=c=blue:s=160x90:r=25:d=12', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', videoPath]);
+  let projectDir;
+  if (history) {
+    ({ projectDir } = require('./helpers/pult-projects').addDraftProject(dir, {
+      folder: 'rough', name: 'Обещание в нарезке', approve: true, final: true,
+    }));
+    require('./helpers/pult-projects').republishRoughCut(projectDir, { version: 1, keep, videoBytes: fs.readFileSync(videoPath) });
+  } else {
+    ({ projectDir } = require('./helpers/pult-projects').addRoughCutProject(dir, {
+      folder: 'rough', name: 'Обещание в нарезке', sourceDuration: 12, keep, videoBytes: fs.readFileSync(videoPath),
+    }));
+  }
+  const words = QUOTE.split(' ').map((w, i) => ({ w, s: 8 + i * 0.08, e: 8.05 + i * 0.08 }));
+  fs.writeFileSync(path.join(projectDir, 'transcript/words.json'), JSON.stringify([{ words }]));
+  addOffer(projectDir, { codeWord: 'ГАЙД', kind: 'comment-keyword', quote: QUOTE, units: UNITS,
+    suggest: { format: 'guide', audience: 'новички' } });
+  return { projectDir, videoBytes: fs.readFileSync(videoPath) };
+}
+async function openRoughPromise(page) {
+  await page.goto(session.url);
+  await page.locator('.card', { hasText: 'Обещание в нарезке' }).click();
+  await expect(page.locator('[data-player]')).toHaveJSProperty('readyState', 4);
+  await expect(page.locator('[data-lm-offer]')).toBeVisible();
+}
+for (const place of ['banner', 'wizard']) test(`rough cut ${place} playback uses the shortened timeline`, async ({ page }) => {
+  await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
+  await startWith((dir) => roughPromiseFixture(dir));
+  await openRoughPromise(page);
+  let box = page.locator('[data-lm-offer]');
+  if (place === 'wizard') {
+    await box.getByRole('button', { name: 'Разработать новый' }).click();
+    box = page.locator('[data-lm-wizard]');
+  }
+  await box.getByRole('button', { name: '▶ послушать' }).click();
+  await expect(page.locator('[data-player]')).toHaveJSProperty('currentTime', 5);
+});
+test('rough cut deleted promise quote cannot start playback', async ({ page }) => {
+  await startWith((dir) => roughPromiseFixture(dir, { keep: [{ start: 0, end: 2 }] }));
+  await openRoughPromise(page);
+  await expect(page.locator('[data-lm-offer]').getByRole('button', { name: '▶ послушать' })).toBeDisabled();
+  await expect(page.locator('[data-lm-offer]')).toContainText('вырезано');
+});
+
+function materializeClipVideo(dir) {
+  const projectDir = path.join(dir, 'clip');
+  const manifest = require('../scripts/project/workspace').readProjectManifest(projectDir);
+  const target = path.join(projectDir, manifest.currentPreview.filePath);
+  require('./helpers/media-fixtures').runTool('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i',
+    'color=c=blue:s=160x90:r=25:d=65', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', target]);
+}
+
+test('rough cut new playback target refresh keeps the unfinished video comment', async ({ page }) => {
+  await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
+  const fixture = await startWith((dir) => roughPromiseFixture(dir));
+  await openRoughPromise(page);
+  const comment = page.locator('[data-comment-text]');
+  await comment.fill('Не потерять мой комментарий');
+  require('./helpers/pult-projects').republishRoughCut(fixture.projectDir, {
+    keep: [{ start: 0, end: 1 }, { start: 5, end: 12 }], videoBytes: fixture.videoBytes,
+  });
+  await page.evaluate(() => refresh({ keepDetail: true }));
+  await expect(comment).toHaveValue('Не потерять мой комментарий');
+  await page.locator('[data-lm-offer]').getByRole('button', { name: '▶ послушать' }).click();
+  await expect(page.locator('[data-player]')).toHaveJSProperty('currentTime', 4);
+
+});
+
+test('rough cut promise playback is disabled in History and restored on return', async ({ page }) => {
+  await page.addInitScript(() => { HTMLMediaElement.prototype.play = () => Promise.resolve(); });
+  await startWith((dir) => {
+    const fixture = roughPromiseFixture(dir, { history: true, keep: [{ start: 0, end: 2 }, { start: 5, end: 6 }] });
+    return fixture;
+  });
+  // Quote is deliberately unavailable in this short cut; use a direct preview offer to exercise History.
+  const file = path.join(projectsDir, 'rough', 'lead-magnet/offers.json');
+  const data = JSON.parse(fs.readFileSync(file));
+  data.offers[0].startSec = 0.5; data.offers[0].endSec = 1;
+  fs.writeFileSync(file, JSON.stringify(data));
+  await openRoughPromise(page);
+  const listen = page.locator('[data-lm-offer]').getByRole('button', { name: '▶ послушать' });
+  await expect(listen).toBeEnabled();
+  await page.getByRole('button', { name: /История \(/ }).click();
+  await page.locator('.history button').first().click();
+  await expect(listen).toBeDisabled();
+  await expect(page.locator('[data-lm-offer]')).toContainText('Вернитесь к текущей версии');
+  await page.getByRole('button', { name: 'Вернуться к текущей' }).click();
+  await expect(listen).toBeEnabled();
+});
+
+test('an open wizard cannot play its detached player after a new rough cut arrives', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.playedPlayers = [];
+    HTMLMediaElement.prototype.play = function () { window.playedPlayers.push({ connected: this.isConnected, src: this.src }); return Promise.resolve(); };
+  });
+  const fixture = await startWith((dir) => roughPromiseFixture(dir));
+  await openRoughPromise(page);
+  await page.locator('[data-lm-offer]').getByRole('button', { name: 'Разработать новый' }).click();
+  const wizard = page.locator('[data-lm-wizard]');
+  await wizard.locator('[data-lm-wishes]').fill('Сохранить мои пожелания');
+  await page.evaluate(() => {
+    window.oldPlayer = document.querySelector('[data-player]');
+    Object.defineProperty(window.oldPlayer, 'readyState', { configurable: true, get: () => 0 });
+  });
+  await wizard.getByRole('button', { name: '▶ послушать' }).click();
+  require('./helpers/pult-projects').republishRoughCut(fixture.projectDir, {
+    keep: [{ start: 0, end: 1 }, { start: 5, end: 12 }], videoBytes: fixture.videoBytes,
+  });
+  await page.evaluate(() => refresh({ keepDetail: true }));
+  await page.evaluate(() => window.oldPlayer.dispatchEvent(new Event('loadedmetadata')));
+  await expect(wizard.locator('[data-lm-wishes]')).toHaveValue('Сохранить мои пожелания');
+  const listen = wizard.getByRole('button', { name: '▶ послушать' });
+  // Direct callback invocation also proves safety during a pending metadata wait.
+  await listen.evaluate((element) => element.dispatchEvent(new MouseEvent('click')));
+  expect(await page.evaluate(() => window.playedPlayers)).toEqual([]);
+  await expect(listen).toBeDisabled();
+  await expect(wizard).toContainText('Ролик обновился');
+  await wizard.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await page.locator('[data-lm-offer]').getByRole('button', { name: 'Разработать новый' }).click();
+  await page.locator('[data-lm-wizard]').getByRole('button', { name: '▶ послушать' }).click();
+  await expect(page.locator('[data-player]')).toHaveJSProperty('currentTime', 4);
+  expect((await page.evaluate(() => window.playedPlayers)).every((item) => item.connected)).toBe(true);
+});

@@ -22,6 +22,8 @@ b-roll, музыкой и финишной обработкой через ffmpe
 - `ARCHITECTURE.md` – устройство и потоки данных;
 - `docs/TEMPLATES.md` – доступные композиции и обязательный lesson-процесс;
 - `docs/MOTION-KIT.md` – motion-слой ролика из готовых деталей движка и его автоматические проверки;
+- `docs/CAPCUT-CREATIVE-MOTION.md` – редактируемая выдача Creative Motion в новый локальный
+  CapCut: alpha-дорожки, 2.5D/3D-глубина, backup и полный preview;
 - `TESTING.md` – уровни проверки;
 - `DECISIONS.md` – принятые решения и их причины;
 - `CHANGELOG.md` – история релизов и заметные изменения по версиям;
@@ -190,7 +192,10 @@ preview. Обязательные пользовательские точки �
 
 Полный контракт выбора, автономности, уникального дизайна и QA находится в
 `skills/reel-turnkey/references/creative-motion.md`, числа и запреты движения – в
-[`skills/reel-turnkey/references/motion-craft.md`](skills/reel-turnkey/references/motion-craft.md), порядок черновой нарезки – в
+[`skills/reel-turnkey/references/motion-craft.md`](skills/reel-turnkey/references/motion-craft.md), каталог приёмов под фразы речи
+(703 анимации Opus 5.5, включая 3D) – в
+[`skills/reel-turnkey/references/motion-library.md`](skills/reel-turnkey/references/motion-library.md): агент сам предлагает
+приём и пример под каждую смысловую фразу, порядок черновой нарезки – в
 `skills/reel-turnkey/references/rough-cut.md`. Навыки `reel-turnkey`, `reel-from-donor` и
 `motion-reel` обязаны применять их в своих маршрутах.
 

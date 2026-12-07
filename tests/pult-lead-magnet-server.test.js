@@ -36,7 +36,9 @@ async function start(t, projectsDir, overrides = {}) {
   return { session, calls };
 }
 
-function request(session, pathname, { method = 'GET', token = session.token, origin, json, raw, contentType, headers = {} } = {}) {
+function request(session, pathname, {
+  method = 'GET', token = session.token, origin, json, raw, contentType, declaredLength, headersOnly = false, headers = {},
+} = {}) {
   const allHeaders = { ...headers };
   if (token) allHeaders.authorization = `Bearer ${token}`;
   if (origin) allHeaders.origin = origin;
@@ -44,7 +46,7 @@ function request(session, pathname, { method = 'GET', token = session.token, ori
   if (json !== undefined || raw !== undefined) {
     payload = raw !== undefined ? Buffer.from(raw) : Buffer.from(JSON.stringify(json));
     allHeaders['content-type'] = contentType || (raw !== undefined ? 'application/octet-stream' : 'application/json');
-    allHeaders['content-length'] = payload.length;
+    allHeaders['content-length'] = declaredLength ?? payload.length;
   }
   return new Promise((resolve, reject) => {
     const outgoing = http.request({
@@ -56,12 +58,13 @@ function request(session, pathname, { method = 'GET', token = session.token, ori
         const body = Buffer.concat(chunks);
         let parsed = null;
         try { parsed = JSON.parse(body.toString('utf8')); } catch (_) { parsed = null; }
+        if (headersOnly) outgoing.destroy();
         resolve({ status: response.statusCode, headers: response.headers, body, json: parsed });
       });
     });
     outgoing.on('error', reject);
-    if (payload) outgoing.write(payload);
-    outgoing.end();
+    if (headersOnly) outgoing.flushHeaders();
+    else outgoing.end(payload || undefined);
   });
 }
 
@@ -242,8 +245,9 @@ test('reference upload refuses spoofed types, wrong content type, oversize, fore
   const spoofed = await upload({ raw: Buffer.from('MZ\u0090\u0000 not an image') });
   assert.deepEqual([spoofed.status, spoofed.json.code], [400, 'REFERENCE_INVALID']);
   assert.equal((await upload({ raw: PNG_BYTES, contentType: 'image/png' })).status, 415);
-  const huge = Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(30 * 1024 * 1024)]);
-  assert.equal((await upload({ raw: huge })).status, 413);
+  assert.equal((await upload({
+    raw: Buffer.from('%PDF-'), declaredLength: (30 * 1024 * 1024) + 1, headersOnly: true,
+  })).status, 413);
   assert.equal((await request(session, '/api/lead-magnet/reference?key=clip', { method: 'POST', raw: PNG_BYTES })).status, 403);
   assert.equal((await request(session, '/api/lead-magnet/reference?key=nope', { method: 'POST', origin: session.origin, raw: PNG_BYTES })).status, 404);
   assert.equal(fs.existsSync(path.join(projectsDir, 'clip', 'pult', 'lead-magnet-refs')), false);
@@ -494,4 +498,24 @@ test('the state offers the last custom link and the brand call', async (t) => {
   assert.deepEqual(state.lastLink, { title: 'Глубже?', label: 'Практикум', url: 'https://example.com/p' });
   assert.deepEqual(Object.keys(state.brand.call).sort(), ['buttons', 'title']);
   assert.ok(Array.isArray(state.brand.socials));
+});
+
+test('lead-magnet API gives a public playback target on the shortened rough-cut timeline', async (t) => {
+  const { projectsDir } = makePultRoot(t);
+  const { projectDir } = require('./helpers/pult-projects').addRoughCutProject(projectsDir, {
+    folder: 'rough', sourceDuration: 12, keep: [{ start: 0, end: 2 }, { start: 5, end: 12 }],
+  });
+  fs.writeFileSync(path.join(projectDir, 'transcript/words.json'), JSON.stringify([{ words:
+    QUOTE.split(' ').map((w, i) => ({ w, s: 8 + i * 0.08, e: 8.05 + i * 0.08 })) }]));
+  require('../scripts/lead-magnet/offers').addOffer(projectDir, {
+    codeWord: 'ГАЙД', kind: 'comment-keyword', quote: QUOTE,
+    units: require('./helpers/lead-magnet-fixtures').UNITS,
+  });
+  const { session } = await start(t, projectsDir);
+  const response = await get(session, '/api/lead-magnet?key=rough');
+  assert.equal(response.status, 200);
+  assert.equal(response.json.offers[0].playback.startSec, 5);
+  assert.match(response.json.offers[0].playback.videoUrl, /^\/media\/video\?key=rough&v=/);
+  assert.equal(response.json.offers[0].source, undefined);
+  assert.equal(JSON.stringify(response.json).includes(projectDir), false);
 });
