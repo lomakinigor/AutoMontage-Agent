@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { runPreview } = require('../scripts/preview');
+const { parsePreviewOptions, runPreview } = require('../scripts/preview');
 const { isCleanPreview } = require('../scripts/working-quality');
 const { prepareLessonPreview } = require('../scripts/lesson/preview');
 const { createOrOpenProject, publishBriefRevision, readProjectManifest } = require('../scripts/project/workspace');
@@ -64,6 +64,14 @@ test('isCleanPreview: only a full range rendered at scale 1 is final quality', (
   assert.equal(isCleanPreview({ range: full, size: { width: 2048, height: 1080 } }), false);
 });
 
+test('preview scale option accepts a finite scale from zero to one', () => {
+  const options = parsePreviewOptions(['--project-dir', '.', '--brief', 'brief/v01.json', '--preview-scale', '0.5']);
+  assert.equal(options.previewScale, 0.5);
+  for (const value of ['0', '-0.1', '1.1', 'NaN']) {
+    assert.throws(() => parsePreviewOptions(['--project-dir', '.', '--brief', 'brief/v01.json', '--preview-scale', value]), /preview scale/);
+  }
+});
+
 test('full 1080p-or-smaller preview renders like final: no --crf, no draftPreview, quality "final"', (t) => {
   const fixture = makeProject(t);
   const seen = {};
@@ -73,6 +81,17 @@ test('full 1080p-or-smaller preview renders like final: no --crf, no draftPrevie
   assert.equal(Object.hasOwn(seen.props, 'draftPreview'), false);
   assert.equal(result.metadata.quality, 'final');
   assert.equal(readProjectManifest(fixture.workspace.dir).currentPreview.quality, 'final');
+});
+
+test('explicit 0.5 preview scale keeps a full 1080 preview in draft quality', (t) => {
+  const fixture = makeProject(t);
+  const seen = {};
+  const result = runPreview({ projectDir: fixture.workspace.dir, briefPath: fixture.published.relativePath, previewScale: 0.5, open: false },
+    tools(seen, { width: 160, height: 90, fps: 25, duration: 4 }));
+  assert.ok(seen.args.includes('--scale=0.5'), seen.args.join(' '));
+  assert.equal(seen.props.draftPreview, true);
+  assert.equal(result.metadata.quality, 'draft');
+  assert.equal(readProjectManifest(fixture.workspace.dir).currentPreview.quality, 'draft');
 });
 
 test('excerpt preview keeps draft quality: --crf=28 and the burned-in watermark', (t) => {

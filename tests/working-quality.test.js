@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { QUALITIES, parseQuality, workingSize, previewScale } = require('../scripts/working-quality');
+const { QUALITIES, parseQuality, workingSize, previewScale, previewSize } = require('../scripts/working-quality');
 
 test('1080p shrinks vertical and horizontal 4K by the short side', () => {
   for (const [input, expected] of [
@@ -33,6 +33,11 @@ test('preview caps the long side without enlarging small compositions', () => {
   assert.equal(previewScale({ width: 720, height: 1280 }), 1);
   assert.equal(previewScale({ width: 1080, height: 3240 }), 1920 / 3240);
 });
+test('preview can use an explicit smaller maximum side for a fast draft', () => {
+  assert.equal(previewScale({ width: 1080, height: 1920 }, 960), 0.5);
+  assert.deepEqual(previewSize({ width: 1080, height: 1920 }, 960), { width: 540, height: 960 });
+  assert.throws(() => previewScale({ width: 1080, height: 1920 }, 0), /максимальная сторона/);
+});
 test('invalid dimensions fail before arithmetic', () => {
   for (const value of [0, -1, NaN, Infinity, '1080', null, undefined]) {
     for (const key of ['width', 'height']) {
@@ -45,7 +50,6 @@ test('invalid dimensions fail before arithmetic', () => {
 });
 
 test('preview H264 geometry matches Remotion even rounding for DCI in both orientations', () => {
-  const { previewSize } = require('../scripts/working-quality');
   assert.deepEqual(previewSize({width:2048,height:1080}), {width:1920,height:1012});
   assert.deepEqual(previewSize({width:1080,height:2048}), {width:1012,height:1920});
 });

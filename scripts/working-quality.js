@@ -50,13 +50,16 @@ function workingSize(size, quality = '1080p') {
   return { ...target, scaled: target.width !== original.width || target.height !== original.height || (normalized === '1080p' && sampleAspectRatio(size) !== 1) };
 }
 
-function previewScale(size) {
+function previewScale(size, maxSide = 1920) {
   const { width, height } = dimensions(size);
-  return Math.min(1, 1920 / Math.max(width, height));
+  if (typeof maxSide !== 'number' || !Number.isFinite(maxSide) || maxSide <= 0) {
+    throw new Error('максимальная сторона preview должна быть положительным конечным числом');
+  }
+  return Math.min(1, maxSide / Math.max(width, height));
 }
 
-function previewSize(size) {
-  const scale = previewScale(size);
+function previewSize(size, maxSide = 1920) {
+  const scale = previewScale(size, maxSide);
   const even = (side) => {
     // Remotion уменьшает сторону композиции до чётного округлённого H264-размера.
     while (Math.round(side * scale) % 2 !== 0) side -= 1;
@@ -68,8 +71,8 @@ function previewSize(size) {
 // Чистый preview (#110, D-051): полный ролик в масштабе 1 рендерится в качестве финала – без CRF 28 и без
 // вшитой надписи «ЧЕРНОВИК», поэтому после утверждения его байты продвигаются в финал без второго рендера.
 // Фрагмент и 4K (preview в половину) остаются черновыми, их финал собирается рендером.
-function isCleanPreview({ range, size }) {
-  return range?.kind === 'full' && previewScale(size) === 1;
+function isCleanPreview({ range, size, scale = previewScale(size) }) {
+  return range?.kind === 'full' && scale === 1;
 }
 
 module.exports = { QUALITIES, parseQuality, workingSize, previewScale, previewSize, isCleanPreview, orientedSampleAspectRatio };

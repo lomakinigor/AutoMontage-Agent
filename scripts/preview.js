@@ -39,6 +39,7 @@ function parsePreviewOptions(argv) {
     briefPath: null,
     fromSec: undefined,
     toSec: undefined,
+    previewScale: undefined,
     open: true,
   };
   const valueOptions = new Map([
@@ -46,6 +47,7 @@ function parsePreviewOptions(argv) {
     ['--brief', 'briefPath'],
     ['--from-sec', 'fromSec'],
     ['--to-sec', 'toSec'],
+    ['--preview-scale', 'previewScale'],
   ]);
   const seen = new Set();
   for (let index = 0; index < argv.length; index += 1) {
@@ -64,7 +66,7 @@ function parsePreviewOptions(argv) {
       throw new Error(`${argument} requires a value`);
     }
     index += 1;
-    options[key] = key === 'fromSec' || key === 'toSec' ? Number(value) : value;
+    options[key] = key === 'fromSec' || key === 'toSec' || key === 'previewScale' ? Number(value) : value;
   }
   if (!options.projectDir || !options.briefPath) {
     throw new Error('preview requires --project-dir and --brief');
@@ -72,6 +74,9 @@ function parsePreviewOptions(argv) {
   options.projectDir = path.resolve(options.projectDir);
   if ((options.fromSec === undefined) !== (options.toSec === undefined)) {
     throw new Error('preview range requires both --from-sec and --to-sec');
+  }
+  if (options.previewScale !== undefined && (!Number.isFinite(options.previewScale) || options.previewScale <= 0 || options.previewScale > 1)) {
+    throw new Error('preview scale must be a finite number from zero to one');
   }
   return options;
 }
@@ -187,8 +192,10 @@ function runPreview(options, dependencies = {}) {
   const prepared = kind === 'motion-reel'
     ? prepareMotionPreview({ workspace, ...prepareOptions })
     : prepareLessonPreviewImpl(prepareOptions);
-  const scale = previewScale(prepared.props);
-  const clean = isCleanPreview({ range: prepared.range, size: prepared.props });
+  const previewMaxSide = options.previewScale === undefined
+    ? undefined : Math.max(prepared.props.width, prepared.props.height) * options.previewScale;
+  const scale = previewScale(prepared.props, previewMaxSide);
+  const clean = isCleanPreview({ range: prepared.range, size: prepared.props, scale });
   if (clean) prepared.props = cleanPreviewProps(prepared.props);
   const planned = planPreview(workspace, {
     briefPath,
@@ -323,7 +330,7 @@ function runPreview(options, dependencies = {}) {
       '-v', 'error', '-i', stagedOutput, '-f', 'null', '-',
     ], { cwd: ROOT, stage: 'preview decode' });
     const probe = probeVideoImpl(stagedOutput, { cwd: ROOT, stage: 'preview ffprobe' });
-    const { width: expectedWidth, height: expectedHeight } = previewSize(prepared.props);
+    const { width: expectedWidth, height: expectedHeight } = previewSize(prepared.props, previewMaxSide);
     const expectedDuration = prepared.range.toSec - prepared.range.fromSec;
     if (probe.width !== expectedWidth || probe.height !== expectedHeight
       || Math.abs(probe.fps - prepared.props.fps) > 1e-6
